@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>충북도의회 생방송 자막</title>
+  <style>
+    :root { color-scheme: light; font: 16px/1.65 "Malgun Gothic", system-ui, sans-serif; color: #1b2c30; background: #f2f5f4; }
+    body { margin: 0; }
+    main { max-width: 1500px; margin: 0 auto; padding: 14px 24px; }
+    header { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px 24px; align-items: end; border-top: 3px solid #22685b; padding-top: 10px; }
+    h1 { font-size: clamp(1.35rem, 2.6vw, 1.8rem); letter-spacing: -.045em; line-height: 1.2; margin: 0; }
+    p { margin: 0; }
+    .meeting-picker { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 8px; max-width: 34rem; margin-top: 8px; font-size: .88rem; }
+    select { font: inherit; color: inherit; background: white; border: 1px solid #a2b8b1; border-radius: 6px; padding: 4px 8px; }
+    .panel { margin-top: 26px; background: white; border: 1px solid #d5e1dd; border-radius: 12px; overflow: hidden; }
+    .toolbar { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; justify-content: space-between; padding: 8px 12px; background: #e5eeeb; font-size: .85rem; }
+    #status { font-weight: bold; color: #164e43; }
+    .csv-actions { display: flex; gap: 10px; align-items: center; white-space: nowrap; }
+    .csv-actions a, #csv-import { color: #164e43; }
+    #csv-import { padding: 0; border: 0; background: none; font: inherit; text-decoration: underline; cursor: pointer; }
+    .workspace { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, .85fr) minmax(0, 1.45fr); gap: 16px; align-items: start; margin-top: 12px; }
+    .workspace .panel { margin-top: 0; }
+    .source-picker { display: grid; grid-template-columns: minmax(0, 1fr) 5.25rem; gap: 4px 8px; align-items: center; min-width: 0; }
+    .source-picker > label { grid-column: 1 / -1; font-weight: bold; }
+    .source-picker select, .source-picker input { width: 100%; min-width: 0; }
+    .meeting-picker select, .source-picker select, .source-picker input { box-sizing: border-box; height: 34px; }
+    .source-picker input { font-size: 0; }
+    .source-picker input::file-selector-button {
+      box-sizing: border-box; width: 100%; height: 100%; margin: 0; padding: 4px;
+      font: .85rem/1.65 "Malgun Gothic", system-ui, sans-serif;
+      color: inherit; background: white; border: 1px solid #a2b8b1; border-radius: 6px; cursor: pointer;
+    }
+    .source-picker input:disabled::file-selector-button { opacity: .6; cursor: default; }
+    .caption-tools { flex-shrink: 0; padding: 4px 12px; font-size: .85rem; }
+    .caption-tools:not(:has(#rows-mode:not([hidden]))) { display: none; }
+    #csv-broadcast { max-width: 18rem; }
+    .results { padding: 16px; background: white; border: 1px solid #d5e1dd; border-radius: 12px; }
+    .results h2 { font-size: 1.1rem; margin: 0 0 8px; }
+    #book-status:empty { display: none; }
+    #book-status { grid-column: 1 / -1; margin-top: 3px; max-height: 4.8em; overflow: auto; white-space: pre-line; overflow-wrap: anywhere; color: #4c6267; font-size: .8rem; line-height: 1.2; }
+    .results form { display: flex; gap: 6px; margin: 10px 0; }
+    .results input { width: 100%; min-width: 0; padding: 5px; }
+    .result { border-top: 1px solid #d5e1dd; padding: 10px 0; }
+    #results { max-height: 55vh; overflow: auto; overscroll-behavior: contain; }
+    .open-page { color: #164e43; margin: 4px 0; padding: 0; border: 0; background: none; font: inherit; text-align: left; text-decoration: underline; cursor: pointer; }
+    #viewer-status { color: #4c6267; overflow-wrap: anywhere; }
+    #viewer-status:empty { display: none; }
+    #viewer-tabs:not([hidden]) { display: flex; gap: 5px; overflow-x: auto; margin: 0 0 8px; }
+    #viewer-tabs button { padding: 4px 8px; border: 1px solid #d5e1dd; border-radius: 6px; background: white; color: #164e43; font: inherit; font-size: .85rem; white-space: nowrap; cursor: pointer; }
+    #viewer-tabs button[aria-pressed=true] { background: #e5eeeb; border-color: #22685b; font-weight: bold; }
+    .viewer-question-picker { min-width: 0; max-width: 100%; font-size: .85rem; color: #164e43; cursor: pointer; }
+    #viewer-page { max-height: 72vh; overflow: auto; background: #edf1ef; }
+    #viewer-page canvas { display: block; width: 100%; height: auto; }
+    .pdf-sheet { min-height: 100px; margin-bottom: 8px; background: white; }
+    .pdf-sheet:not(:has(canvas)) { aspect-ratio: .707; }
+    @media (min-width: 1001px) and (min-height: 500px) {
+      body { overflow: hidden; }
+      main { box-sizing: border-box; height: 100dvh; display: flex; flex-direction: column; }
+      .workspace { flex: 1; min-height: 0; grid-template-rows: minmax(0, 1fr); align-items: stretch; }
+      .workspace > .panel, .workspace > .results {
+        min-height: 0; overflow: hidden; display: flex; flex-direction: column;
+      }
+      .toolbar, .results > :not(#results):not(#viewer-page) { flex-shrink: 0; }
+      #feed, #results, #viewer-page {
+        flex: 1; min-height: 0; height: auto; max-height: none; overscroll-behavior: contain;
+      }
+    }
+    @media (max-width: 1000px) {
+      .workspace { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .viewer { grid-column: 1 / -1; }
+    }
+    .result p { font-size: .88rem; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+    .caption-search { font: inherit; color: inherit; text-align: left; padding: 0; border: 0; background: none; white-space: pre-wrap; overflow-wrap: anywhere; cursor: pointer; }
+    .caption-search:hover, .caption-search[aria-pressed=true] { color: #164e43; text-decoration: underline; }
+    #rows-mode[hidden], #csv-meeting[hidden] { display: none; }
+    #feed { height: min(65vh, 650px); overflow: auto; padding: 0 20px; }
+    #empty { margin: 30px 0; color: #4c6267; }
+    ol { list-style: none; margin: 0; padding: 0; }
+    li { display: grid; grid-template-columns: 5.5rem minmax(0, 1fr); gap: 12px; padding: 14px 0; border-bottom: 1px solid #e0e8e5; }
+    li span { overflow-wrap: anywhere; white-space: pre-wrap; }
+    li small { color: #4c6267; font-variant-numeric: tabular-nums; white-space: pre-line; }
+    li.pending { color: #205c96; }
+    li.question { background: #eef5ee; }
+    li.clear-point { box-shadow: inset 3px 0 #22685b; }
+    @media (max-width: 600px) {
+      main { padding: 10px 14px; }
+      header { grid-template-columns: minmax(0, 1fr); }
+      #book-status { grid-row: auto; order: 1; }
+      .toolbar, #feed { padding-inline: 12px; }
+      .workspace { grid-template-columns: minmax(0, 1fr); }
+    }
+  </style>
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <main>
+    <header>
+      <div>
+        <h1>충북도의회 생방송 AI자막</h1>
+        <label class="meeting-picker">
+          생방송 회의
+          <select id="broadcast"><option value="">자동 선택</option></select>
+        </label>
+      </div>
+      <div class="source-picker">
+        <label for="explanation-source">설명자료</label>
+        <select id="explanation-source"><option value="">파일 선택</option></select>
+        <input id="explanation-pdf" type="file" accept="application/pdf,.pdf" aria-label="설명자료 파일 선택">
+      </div>
+      <div class="source-picker">
+        <label for="question-source">예상질의</label>
+        <select id="question-source"><option value="">파일 선택</option></select>
+        <input id="question-pdf" type="file" accept="application/pdf,.pdf" aria-label="예상질의 파일 선택">
+      </div>
+      <p id="book-status" role="status"></p>
+    </header>
+    <div class="workspace">
+    <section class="panel" aria-label="생방송 자막">
+      <div class="toolbar">
+        <p id="status" role="status">생방송 확인 중</p>
+        <div class="csv-actions">
+          <a href="/captions.csv" download aria-label="전체 자막 CSV 내보내기">CSV 내보내기</a>
+          <button id="csv-import" type="button">CSV 불러오기</button>
+          <input id="caption-csv" type="file" accept=".csv,text/csv" hidden>
+        </div>
+      </div>
+      <div class="caption-tools">
+        <label id="csv-meeting" hidden>CSV 회의 <select id="csv-broadcast"></select></label>
+        <button id="rows-mode" type="button" hidden>생방송으로 돌아가기</button>
+      </div>
+      <div id="feed" tabindex="0" aria-label="최근 자막">
+        <p id="empty">첫 자막을 기다리고 있습니다.</p>
+        <ol id="captions"></ol>
+      </div>
+    </section>
+    <aside class="results" aria-label="회의자료 검색 결과">
+      <h2>회의자료 검색</h2>
+      <form id="search-form">
+        <input id="search-input" aria-label="자료 검색어 또는 쪽번호" placeholder="검색어 또는 쪽번호">
+        <button type="submit">검색</button>
+      </form>
+      <p id="search-status" role="status">자막을 누르면 선택한 PDF에서 관련 원문을 찾습니다.</p>
+      <div id="results" tabindex="0" role="region" aria-label="검색 결과 목록"></div>
+    </aside>
+    <aside class="results viewer" aria-label="PDF 원문 뷰어">
+      <h2>PDF 원문</h2>
+      <div id="viewer-tabs" role="group" aria-label="관련 원문" hidden></div>
+      <p id="viewer-status" role="status">검색 결과에서 열 쪽을 선택하세요.</p>
+      <div id="viewer-page"></div>
+    </aside>
+    </div>
+  </main>
+</body>
+</html>

@@ -1,0 +1,12 @@
+/.build/
+/asset/
+/data/
+/dist/
+/node_modules/
+__pycache__/
+*.pdf
+*.sqlite3*
+*.exe
+.env
+.env.*
+/.github-upload/

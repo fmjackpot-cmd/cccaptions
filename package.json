@@ -1,0 +1,7 @@
+{
+  "name": "council-caption-search",
+  "private": true,
+  "dependencies": {
+    "pdfjs-dist": "6.5.438"
+  }
+}
