@@ -158,6 +158,7 @@ def catalog(database, assets):
         """, (document_id,)).fetchall()
         sections = [{
             "start": entry["start_page"], "end": entry["end_page"], "title": entry["title"],
+            "number": entry["number"], "category": entry["category"],
             "span": entry["toc_printed_page"], "references": json.loads(entry["references_json"])
         } for entry in entries if row["kind"] != "bill" and entry["end_page"] and not entry["is_heading"]]
         pages = database.execute("""

@@ -3,6 +3,7 @@
 import os
 import subprocess
 import sys
+from importlib.util import find_spec
 from pathlib import Path
 
 
@@ -11,12 +12,15 @@ PDFJS = Path("node_modules/pdfjs-dist")
 
 
 def main():
+    if find_spec("kiwipiepy") is None or find_spec("kiwipiepy_model") is None:
+        raise SystemExit("Install requirements-nlp.txt before building.")
     build = ROOT / ".build"
     build.mkdir(exist_ok=True)
     flags = [
         sys.executable, "-m", "PyInstaller", "--onefile", "--console",
         "--noconfirm", "--noupx", "--name", "CouncilCaptions",
         "--distpath", "dist", "--workpath", ".build/pyinstaller", "--specpath", ".build",
+        "--collect-data", "kiwipiepy_model", "--copy-metadata", "kiwipiepy",
     ]
     assets = [Path("web"), *(PDFJS / filename for filename in (
         "build/pdf.min.mjs", "build/pdf.worker.min.mjs", "cmaps",

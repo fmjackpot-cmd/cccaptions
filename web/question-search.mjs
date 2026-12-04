@@ -196,6 +196,30 @@ export function captionTerms(rows, selectedId) {
   return [...new Set([...primary, ...(contextItems.length ? contextItems : context)])].slice(0, 2);
 }
 
+export function morphologyCaptionTerms(rows, keywords) {
+  const clean = word => !captionFiller.has(word) && !ignored.has(word) &&
+    !captionCost.test(word) && !captionRoles.test(word);
+  const rowTerms = rows.map((row, index) => {
+    const explicitLocations = captionKeywords(row.message).filter(isCaptionLocation);
+    const candidates = keywords[index] ?? [];
+    const locations = [...new Set([...explicitLocations, ...candidates.filter(isCaptionLocation)])];
+    const topics = candidates.filter(word => !isCaptionLocation(word)).map(word => {
+      const prefix = locations.find(location => word.startsWith(location));
+      return prefix ? word.slice(prefix.length) : word;
+    }).filter(word => word.length >= 2 && clean(word));
+    return {locations, topics};
+  });
+  const primary = rowTerms[0];
+  const relevant = primary.topics.length ? primary : rowTerms.find(row => row.topics.length) ?? primary;
+  const locations = primary.locations.length ? primary.locations : relevant.locations;
+  const terms = locations.slice(0, 1);
+  for (const topic of relevant.topics) {
+    if (!terms.some(word => word.includes(topic) || topic.includes(word))) terms.push(topic);
+    if (terms.length >= 3) break;
+  }
+  return terms.some(word => !locations.includes(word)) ? terms : [];
+}
+
 export {words as searchWords};
 
 export function pageReference(text, { fromSearch = false } = {}) {
@@ -297,8 +321,10 @@ export function relatedBudgetPages(books, current) {
   const expected = books.get("questions");
   const bill = books.get("bill");
   const expectedSections = expected ? sections(expected) : [];
+  const overlapping = expectedSections.filter(section => intersects(section, current));
   const currentSection = current.book.kind === "questions" ?
-    expectedSections.find(section => intersects(section, current)) : null;
+    (overlapping.find(section => current.title && current.title === section.title) ??
+      (overlapping.length === 1 ? overlapping[0] : null)) : null;
   const billLabels = current.book.kind === "bill" ? Object.entries(current.book.printedPages ?? {})
     .filter(([page]) => Number(page) >= current.start && Number(page) <= current.end)
     .map(([, label]) => Number(label)) : [];

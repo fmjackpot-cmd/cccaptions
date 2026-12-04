@@ -19,10 +19,21 @@ from html.parser import HTMLParser
 from http.client import HTTPException
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qs, urlsplit
-from urllib.request import Request, urlopen
+from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener, urlopen
 
+import caption_nlp
 import materials
+
+
+class MeetingRedirectHandler(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+MEETING_OPENER = build_opener(MeetingRedirectHandler)
+LOCAL_MEETING_OPENER = build_opener(ProxyHandler({}), MeetingRedirectHandler)
 
 
 SITE = "https://tv.council.chungbuk.kr/"
@@ -498,7 +509,60 @@ class Handler(BaseHTTPRequestHandler):
             except (BrokenPipeError, ConnectionResetError):
                 pass
 
+    def forward_meeting(self, query):
+        params = parse_qs(query)
+        try:
+            target = urlsplit(params.get("target", [""])[0])
+            port = target.port
+            local = (target.scheme == "http" and target.hostname in ("localhost", "127.0.0.1")
+                     and target.username is None and port != 0)
+            hosted = (target.scheme == "https" and target.netloc.endswith(".netlify.app")
+                      and target.netloc.replace("-", "").replace(".", "").isalnum())
+            size = int(self.headers.get("Content-Length", "0"))
+        except ValueError:
+            self.send_error(400)
+            return
+        if (self.headers.get("Origin") != "http://" + self.headers.get("Host", "")
+                or not (local or hosted)
+                or target.path not in ("/.netlify/functions/meeting", "/.netlify/functions/meeting-document")):
+            self.send_error(400)
+            return
+        if not 0 <= size <= 4500000:
+            self.send_error(413)
+            return
+        headers = {key: self.headers[key] for key in (
+            "Authorization", "Content-Type", "X-Pdf-Name", "X-Document-Type"
+        ) if key in self.headers}
+        method = "GET" if params.get("read") == ["1"] else "POST"
+        if local:
+            target = target._replace(netloc=f"127.0.0.1:{port or 80}")
+        opener = LOCAL_MEETING_OPENER if local else MEETING_OPENER
+        request = Request(target.geturl(), data=self.rfile.read(size) if method == "POST" else None,
+                          headers=headers, method=method)
+        try:
+            response = opener.open(request, timeout=60)
+        except HTTPError as error:
+            response = error
+        except (URLError, TimeoutError):
+            self.send_error(502, "Meeting server unavailable")
+            return
+        with response:
+            body = response.read(1024 * 1024)
+            self.send_response(response.code)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
     def do_POST(self):
+        route = urlsplit(self.path)
+        if route.path == "/api/caption-keywords":
+            self.caption_keywords()
+            return
+        if route.path == "/api/dashboard-meeting":
+            self.forward_meeting(route.query)
+            return
         if self.path == "/api/materials/index":
             self.index_material()
             return
@@ -537,6 +601,25 @@ class Handler(BaseHTTPRequestHandler):
                     clear_id = excluded.clear_id, marked_at = excluded.marked_at
             """, (meeting_id, start, end, clear, utc_now()))
         self.send_json({"saved": True})
+
+    def caption_keywords(self):
+        try:
+            size = int(self.headers.get("Content-Length", "0"))
+            if not 0 < size <= 16000 or self.headers.get_content_type() != "application/json":
+                raise ValueError
+            rows = json.loads(self.rfile.read(size))
+            if not isinstance(rows, list) or not 1 <= len(rows) <= 3 or not all(
+                isinstance(row, str) and len(row) <= 1200 for row in rows
+            ):
+                raise ValueError
+        except (ValueError, TypeError):
+            self.send_error(400)
+            return
+        try:
+            self.send_json({"keywords": caption_nlp.analyze_captions(rows)})
+        except (ImportError, OSError, RuntimeError, ValueError) as error:
+            self.log_error("Caption NLP unavailable: %s", type(error).__name__)
+            self.send_error(503)
 
     def show_captions(self, query):
         broadcasts = self.server.broadcasts

@@ -1,6 +1,6 @@
 "use strict";
 
-import {captionSearchPasses, captionTerms, containingPageRange, findQuestions, indexQuestions, isCaptionLocation, locatePrintedPage, pageReference, readCaptionCsv, relatedBudgetPages, searchWords} from "./question-search.mjs";
+import {captionSearchPasses, captionTerms, containingPageRange, findQuestions, indexQuestions, isCaptionLocation, locatePrintedPage, morphologyCaptionTerms, pageReference, readCaptionCsv, relatedBudgetPages, searchWords} from "./question-search.mjs";
 
 const statusLabel = document.querySelector("#status");
 const feed = document.querySelector("#feed");
@@ -29,6 +29,9 @@ const results = document.querySelector("#results");
 const viewerStatus = document.querySelector("#viewer-status");
 const viewerPage = document.querySelector("#viewer-page");
 const viewerTabs = document.querySelector("#viewer-tabs");
+const tocNumberFilter = document.querySelector("#toc-number-filter");
+const tocNumberButtons = document.querySelector("#toc-number-buttons");
+const tocNumberStatus = document.querySelector("#toc-number-status");
 const rowsById = new Map();
 const timeFormat = new Intl.DateTimeFormat("ko-KR", {
   timeZone: "Asia/Seoul", hourCycle: "h23",
@@ -62,6 +65,7 @@ let viewerRevision = 0;
 let selectedId = null;
 let searchRevision = 0;
 let captionQuery = null;
+let captionAnalysis;
 let materialError = false;
 
 function openBookStore() {
@@ -93,6 +97,58 @@ function selectedBooks() {
     (selected.startsWith("browser:") ? books.get(selected.slice(8)) : null)).filter(Boolean);
 }
 
+function renderNumberedToc() {
+  tocNumberButtons.replaceChildren();
+  const book = selectedBooks().find(item => item.kind === "questions");
+  if (!book) {
+    tocNumberStatus.textContent = "예상질의답변서를 선택하세요.";
+    return;
+  }
+  const entries = book.sections ?? book.questions.map(question => ({
+    number: question.number, category: question.category, title: question.title,
+    start: question.page, end: question.page + question.pages.length - 1,
+  }));
+  const filter = tocNumberFilter.value.trim().normalize("NFKC");
+  const matching = entries.filter(entry => entry.number && entry.start && entry.end &&
+    String(entry.number).normalize("NFKC").startsWith(filter));
+  const grids = new Map();
+  for (const entry of matching) {
+    if (!grids.has(entry.category)) {
+      const group = document.createElement("section");
+      group.className = "toc-number-group";
+      if (entry.category) {
+        const heading = document.createElement("h3");
+        heading.textContent = entry.category;
+        group.append(heading);
+      }
+      const grid = document.createElement("div");
+      grid.className = "toc-number-grid";
+      group.append(grid);
+      tocNumberButtons.append(group);
+      grids.set(entry.category, grid);
+    }
+    const button = document.createElement("button");
+    const description = [entry.number + "번", entry.category, entry.title].filter(Boolean).join(" · ");
+    button.type = "button";
+    button.textContent = entry.number;
+    button.title = description;
+    button.setAttribute("aria-label", description);
+    button.setAttribute("aria-pressed", "false");
+    button.addEventListener("click", () => {
+      openViewer(book, entry.start, entry.end, entry.start, entry.title);
+      for (const selected of tocNumberButtons.querySelectorAll("[aria-pressed=true]")) {
+        selected.setAttribute("aria-pressed", "false");
+      }
+      button.setAttribute("aria-pressed", "true");
+      tocNumberStatus.textContent = description;
+    });
+    grids.get(entry.category).append(button);
+  }
+  tocNumberStatus.textContent = matching.length ? "" : "열 수 있는 문항 번호가 없습니다.";
+}
+
+tocNumberFilter.addEventListener("input", renderNumberedToc);
+
 function renderSourcePickers() {
   const availableBooks = [...materialBooks.values()];
   for (const picker of sourcePickers) {
@@ -104,10 +160,13 @@ function renderSourcePickers() {
     picker.select.value = picker.selected;
     if (picker.select.selectedIndex < 0) picker.select.value = "";
   }
+  renderNumberedToc();
 }
 
 function selectSource(picker, value) {
   picker.selected = value;
+  selectedMeetingPage = null;
+  updateMeetingReferenceOptions();
   try { localStorage.setItem("council-source-" + picker.key, value); } catch {}
   viewerRevision++;
   viewerObserver?.disconnect();
@@ -160,7 +219,9 @@ async function loadPdf(file, url, bytes) {
   });
 }
 
-async function showPdfRange(book, start, end, focus = start) {
+async function showPdfRange(book, start, end, focus = start, title = "") {
+  selectedMeetingPage = {book, page: focus, answerPage: start, answerTitle: Array.from(title).slice(0, 180).join("")};
+  updateMeetingReferenceOptions();
   const revision = ++viewerRevision;
   viewerObserver?.disconnect();
   for (const render of viewerRenders) render.cancel();
@@ -214,6 +275,256 @@ async function showPdfRange(book, start, end, focus = start) {
     viewerStatus.textContent = "PDF 쪽을 열지 못했습니다. " + error.message;
   }
 }
+
+let selectedMeetingPage;
+const meetingForm = document.querySelector("#dashboard-meeting");
+const meetingStatus = meetingForm.querySelector("output");
+const meetingSendStatus = document.querySelector("#meeting-send-status");
+const referenceFiles = document.querySelector("#meeting-reference-files");
+const referenceOptions = document.querySelector("#meeting-reference-options");
+const referenceLinks = document.querySelector("#meeting-reference-links");
+const referenceDocument = document.querySelector("#meeting-reference-document");
+const referenceStart = document.querySelector("#meeting-reference-start");
+const referenceEnd = document.querySelector("#meeting-reference-end");
+const controllerId = crypto.randomUUID();
+let connectedMeeting;
+const pdfIds = new WeakMap();
+let pendingMeetingUploads;
+
+async function meetingRequest(connection, endpoint, {body, headers, params, read} = {}) {
+  const url = new URL("/.netlify/functions/" + endpoint, connection.site);
+  url.search = new URLSearchParams({room: connection.room, ...params});
+  const query = new URLSearchParams({target: url.href, read: read ? "1" : "0"});
+  const response = await fetch("/api/dashboard-meeting?" + query, {
+    method: "POST", body, headers: {Authorization: "Bearer " + connection.key, ...headers},
+  });
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(result.error || "회의 서버 요청 실패 (" + response.status + ")");
+  return result;
+}
+
+function writeMeeting(connection, payload) {
+  return meetingRequest(connection, "meeting", {
+    body: JSON.stringify({controllerId, ...payload}), headers: {"Content-Type": "application/json"},
+  });
+}
+
+async function meetingPdf(book) {
+  if (book.file) return book.file;
+  const response = await fetch(book.url);
+  if (!response.ok) throw new Error("로컬 PDF를 읽지 못했습니다.");
+  return response.blob();
+}
+
+async function uploadMeetingPdf(connection, book, pdf) {
+  const name = book.file?.name || book.filename || "예상질의답변서.pdf";
+  const upload = options => meetingRequest(connection, "meeting-document", options);
+  if (pdf.size > 50000000) throw new Error("PDF는 최대 50MB까지 업로드할 수 있습니다.");
+  if (pdf.size <= 4500000) return upload({body: pdf, headers: {
+    "Content-Type": "application/pdf", "X-Pdf-Name": encodeURIComponent(name), "X-Document-Type": "questions",
+  }});
+  const id = await meetingPdfId(pdf);
+  const {uploadId, parts, partBytes} = await upload({
+    params: {action: "init"}, headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({id, name, size: pdf.size, documentType: "questions"}),
+  });
+  for (let part = 0; part < parts; part++) {
+    meetingStatus.textContent = `답변서 업로드 중 (${part + 1}/${parts})`;
+    await upload({params: {action: "part", upload: uploadId, part},
+      headers: {"Content-Type": "application/octet-stream"},
+      body: pdf.slice(part * partBytes, (part + 1) * partBytes)});
+  }
+  return upload({params: {action: "complete", upload: uploadId}});
+}
+
+async function meetingPdfId(pdf) {
+  const hash = await crypto.subtle.digest("SHA-256", await pdf.arrayBuffer());
+  return Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, "0")).join("");
+}
+
+function bookMeetingId(book) {
+  const cached = pdfIds.get(book);
+  if (cached) return cached;
+  const hash = book.url?.startsWith("/api/materials/") ? Promise.resolve(book.id) :
+    meetingPdf(book).then(meetingPdfId);
+  pdfIds.set(book, hash);
+  hash.catch(() => pdfIds.delete(book));
+  return hash;
+}
+
+async function stageMeetingPdf(connection, book, id) {
+  const staged = pendingMeetingUploads.documents.get(id);
+  if (staged) return staged;
+  meetingStatus.textContent = (book.file?.name || book.filename || "답변서") + " 업로드 중";
+  const {document} = await uploadMeetingPdf(connection, book, await meetingPdf(book));
+  if (document.id !== id) throw new Error("PDF가 변경됐습니다. 자료를 다시 선택하세요.");
+  pendingMeetingUploads.documents.set(id, document);
+  return document;
+}
+
+async function registerMeetingReferences(connection, answerId, booksToUpload) {
+  const uploaded = new Map();
+  for (const book of booksToUpload) {
+    const id = await bookMeetingId(book);
+    if (id === answerId || uploaded.has(id)) continue;
+    if (uploaded.size >= 8) throw new Error("원자료는 회의당 최대 8권까지 등록할 수 있습니다.");
+    const document = await stageMeetingPdf(connection, book, id);
+    uploaded.set(id, document);
+  }
+  return [...uploaded.values()].map(document => document.fileId);
+}
+
+function referenceDraft(connection, selection) {
+  const {answerPage, answerTitle} = selection;
+  const titleKey = answerTitle.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+  const key = titleKey ? `${answerPage}:${titleKey}` : String(answerPage);
+  if (connection.drafts.has(key)) return connection.drafts.get(key);
+  const draft = (async () => {
+    if (await bookMeetingId(selection.book) !== connection.documentId) return [];
+    if (Object.hasOwn(connection.links, key)) return [...connection.links[key]];
+    if (Object.hasOwn(connection.links, answerPage)) return [...connection.links[answerPage]];
+    const sourceBooks = new Map(selectedBooks().map(book => [book.kind, book]));
+    sourceBooks.set("questions", selection.book);
+    const candidates = relatedBudgetPages(sourceBooks, {book: selection.book, start: answerPage, end: answerPage, title: answerTitle});
+    const links = [];
+    for (const item of candidates.filter(item => item.book.kind !== "questions")) {
+      const id = await bookMeetingId(item.book);
+      const document = connection.references.find(document => document.id === id);
+      if (document && !links.some(link => link.fileId === document.fileId && link.start === item.start && link.end === item.end)) {
+        links.push({fileId: document.fileId, start: item.start, end: item.end});
+      }
+      if (links.length === 8) break;
+    }
+    return links;
+  })();
+  connection.drafts.set(key, draft);
+  draft.catch(() => connection.drafts.delete(key));
+  return draft;
+}
+
+async function updateMeetingReferenceOptions() {
+  const selection = selectedMeetingPage;
+  const connection = connectedMeeting;
+  referenceOptions.hidden = true;
+  if (!connection?.references.length || selection?.book.kind !== "questions") return;
+  try {
+    if (await bookMeetingId(selection.book) !== connection.documentId) return;
+    const links = await referenceDraft(connection, selection);
+    if (selectedMeetingPage !== selection || connectedMeeting !== connection) return;
+    referenceOptions.querySelector("summary").textContent = `전송할 원자료 ${links.length}건`;
+    referenceDocument.replaceChildren(...connection.references.map(document => new Option(document.name, document.fileId)));
+    referenceLinks.replaceChildren();
+    for (const [index, link] of links.entries()) {
+      const row = document.createElement("p");
+      const name = connection.references.find(document => document.fileId === link.fileId)?.name;
+      row.textContent = `${name} · PDF ${link.start}~${link.end}쪽 `;
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.textContent = "제외";
+      remove.onclick = () => {
+        links.splice(index, 1);
+        updateMeetingReferenceOptions();
+      };
+      row.append(remove);
+      referenceLinks.append(row);
+    }
+    referenceOptions.hidden = false;
+  } catch (error) {
+    if (selectedMeetingPage === selection && connectedMeeting === connection) meetingSendStatus.textContent = error.message;
+  }
+}
+
+document.querySelector("#meeting-reference-add").addEventListener("click", async () => {
+  const connection = connectedMeeting, selection = selectedMeetingPage;
+  if (!connection || selection?.book.kind !== "questions") return;
+  const fileId = referenceDocument.value, start = Number(referenceStart.value), end = Number(referenceEnd.value || start);
+  try {
+    if (!connection.references.some(document => document.fileId === fileId) ||
+        !Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 1 || end < start) {
+      throw new Error("원자료와 올바른 PDF 쪽 범위를 입력하세요.");
+    }
+    const links = await referenceDraft(connection, selection);
+    if (selectedMeetingPage !== selection || connectedMeeting !== connection) return;
+    if (links.some(link => link.fileId === fileId && link.start === start && link.end === end)) return;
+    if (links.length >= 8) throw new Error("한 답변에는 원자료 범위를 최대 8개까지 연결할 수 있습니다.");
+    links.push({fileId, start, end});
+    referenceStart.value = referenceEnd.value = "";
+    meetingSendStatus.textContent = "";
+    updateMeetingReferenceOptions();
+  } catch (error) {
+    meetingSendStatus.textContent = error.message;
+  }
+});
+
+meetingForm.addEventListener("invalid", () => { meetingForm.closest("details").open = true; }, true);
+
+meetingForm.addEventListener("submit", async event => {
+  event.preventDefault();
+  if (meetingForm.dataset.busy) return;
+  meetingForm.dataset.busy = "true";
+  const action = event.submitter?.value;
+  const status = action === "send" ? meetingSendStatus : meetingStatus;
+  const {site, room, key} = Object.fromEntries(new FormData(meetingForm));
+  const connection = {site, room: room.trim(), key: key.trim()};
+  try {
+    if (action === "send") {
+      if (!connectedMeeting || Object.keys(connection).some(key => connection[key] !== connectedMeeting[key])) {
+        throw new Error("먼저 회의를 개설하거나 연결하세요.");
+      }
+      const selection = selectedMeetingPage;
+      if (selection?.book.kind !== "questions") throw new Error("예상질의답변서에서 보낼 쪽을 여세요.");
+      const documentId = await bookMeetingId(selection.book);
+      if (documentId !== connectedMeeting.documentId) throw new Error("회의에 등록된 답변서와 현재 PDF가 다릅니다.");
+      const references = connectedMeeting.references.length ? await referenceDraft(connectedMeeting, selection) : undefined;
+      const {state} = await writeMeeting(connection, {mode: "toc", documentId, pdfPage: selection.page,
+        answerPage: selection.answerPage, answerTitle: selection.answerTitle, references});
+      if (state?.pdfPage !== selection.page) throw new Error("회의 서버에 쪽 전송을 지원하는 버전을 배포해야 합니다.");
+      if (state.referenceLinks) connectedMeeting.links = state.referenceLinks;
+      status.textContent = `답변서 PDF ${selection.page}쪽 전송 완료` +
+        (references?.length ? ` · 원자료 ${references.length}건` : "");
+      return;
+    }
+    connectedMeeting = null;
+    updateMeetingReferenceOptions();
+    let state;
+    if (action === "create") {
+      const selected = selectedBooks();
+      const book = selected.find(item => item.kind === "questions");
+      if (!book) throw new Error("먼저 예상질의답변서를 선택하세요.");
+      const extra = Array.from(referenceFiles.files, file => ({file}));
+      const referenceBooks = [...selected.filter(item => item.kind !== "questions"), ...extra];
+      const authentication = await writeMeeting(connection, {action: "authenticate", create: true});
+      if (referenceBooks.length && authentication.supportsReferences !== true) {
+        throw new Error("회의 서버에 원자료 등록을 지원하는 버전이 필요합니다.");
+      }
+      if (!pendingMeetingUploads || Date.now() - pendingMeetingUploads.startedAt > 60 * 60 * 1000 ||
+          Object.keys(connection).some(key => connection[key] !== pendingMeetingUploads.connection[key])) {
+        pendingMeetingUploads = {connection, documents: new Map(), startedAt: Date.now()};
+      }
+      const document = await stageMeetingPdf(connection, book, await bookMeetingId(book));
+      const referenceFileIds = await registerMeetingReferences(connection, document.id,
+        referenceBooks);
+      ({state} = await writeMeeting(connection, {action: "create-document", mode: "toc",
+        documentId: document.id, fileId: document.fileId, ...(referenceFileIds.length && {referenceFileIds})}));
+      if (referenceFileIds.length && state?.referenceDocuments?.length !== referenceFileIds.length) {
+        throw new Error("회의 서버에 원자료 등록을 지원하는 버전이 필요합니다.");
+      }
+      pendingMeetingUploads = null;
+    } else {
+      await writeMeeting(connection, {action: "authenticate"});
+      ({state} = await meetingRequest(connection, "meeting", {read: true}));
+    }
+    if (!state?.documentId) throw new Error("회의에 등록된 답변서를 확인하지 못했습니다.");
+    connectedMeeting = {...connection, documentId: state.documentId,
+      references: state.referenceDocuments ?? [], links: state.referenceLinks ?? {}, drafts: new Map()};
+    updateMeetingReferenceOptions();
+    meetingStatus.textContent = connection.room + " 회의 연결 완료";
+  } catch (error) {
+    status.textContent = error.message;
+  } finally {
+    delete meetingForm.dataset.busy;
+  }
+});
 
 function formatRange(start, end) {
   return start === end ? String(start) : start + "–" + end;
@@ -367,6 +678,10 @@ async function showResults() {
   let matches = [];
   let failed = materialError;
   const passes = caption ? captionSearchPasses(terms, locations) : [{terms, locations}];
+  if (caption && captionQuery.fallback?.length && captionQuery.fallback.join(" ") !== terms.join(" ")) {
+    const fallback = [...new Set([...locations, ...captionQuery.fallback])];
+    passes.push(...captionSearchPasses(fallback, fallback.filter(isCaptionLocation)));
+  }
   for (const pass of passes) {
     if (active.size && !failed) {
       const query = new URLSearchParams();
@@ -404,7 +719,7 @@ async function showResults() {
     const start = Math.max(0, offset - 45);
     const preview = (start ? "…" : "") + body.slice(start, start + 100) +
       (body.length > start + 100 ? "…" : "");
-    appendResult(label, preview, () => openViewer(book, question.page, endPage));
+    appendResult(label, preview, () => openViewer(book, question.page, endPage, question.page, question.title));
   }
   for (const match of indexed) {
     const book = active.get(match.documentId);
@@ -416,7 +731,7 @@ async function showResults() {
       ? {start: match.startPage, end: match.endPage}
       : containingPageRange(book, match.page);
     appendResult(label, match.hits.join(", ") + " · " + match.preview,
-      () => openViewer(book, start, end, match.page));
+      () => openViewer(book, start, end, match.page, match.title));
   }
 }
 
@@ -425,22 +740,26 @@ searchForm.addEventListener("submit", event => {
   if (openPageReference(searchInput.value, {fromSearch: true})) return;
   showResults();
 });
-searchInput.addEventListener("input", () => { captionQuery = null; });
+searchInput.addEventListener("input", () => {
+  captionAnalysis?.abort();
+  captionQuery = null;
+});
 
-function openViewer(book, start, end = start, focus = start) {
-  const current = {book, start, end};
+function openViewer(book, start, end = start, focus = start, title = "") {
+  const current = {book, start, end, title};
   const relatedBooks = new Map(selectedBooks().map(item => [item.kind, item]));
   relatedBooks.set(book.kind, book);
   const entries = new Map();
   for (const item of [current, ...relatedBudgetPages(relatedBooks, current)]) {
-    const key = [item.book.kind, item.start, item.end].join(":");
+    const key = [item.book.kind, item.start, item.end, item.book.kind === "questions" ? item.title : ""].join(":");
     entries.set(key, entries.has(key) && !item.title ? entries.get(key) : item);
   }
   const order = ["budget", "bill", "questions", "receipt"];
   const links = [...entries.values()].sort((a, b) => order.indexOf(a.book.kind) - order.indexOf(b.book.kind) || a.start - b.start);
   const questionLinks = links.filter(item => item.book.kind === "questions");
-  const isCurrent = item => item.book === book && item.start === start && item.end === end;
-  const selectLink = item => showPdfRange(item.book, item.start, item.end, isCurrent(item) ? focus : item.start);
+  const isCurrent = item => item.book === book && item.start === start && item.end === end &&
+    (book.kind !== "questions" || item.title === title);
+  const selectLink = item => showPdfRange(item.book, item.start, item.end, isCurrent(item) ? focus : item.start, item.title);
   viewerTabs.replaceChildren();
   let questionPicker = null;
   if (questionLinks.length > 1) {
@@ -475,7 +794,7 @@ function openViewer(book, start, end = start, focus = start) {
   }
   if (questionPicker) viewerTabs.append(questionPicker);
   viewerTabs.hidden = links.length < 2;
-  showPdfRange(book, start, end, focus);
+  showPdfRange(book, start, end, focus, title);
   if (window.matchMedia("(max-width: 1000px)").matches) viewerPage.scrollIntoView({block: "nearest"});
 }
 
@@ -523,7 +842,8 @@ function showPageReference(reference) {
   return true;
 }
 
-function searchCaption(id) {
+async function searchCaption(id) {
+  captionAnalysis?.abort();
   rowsById.get(selectedId)?.text.setAttribute("aria-pressed", "false");
   selectedId = id;
   rowsById.get(id)?.text.setAttribute("aria-pressed", "true");
@@ -535,12 +855,40 @@ function searchCaption(id) {
     openPageReference(clicked);
     return;
   }
-  const terms = captionTerms(rows, id);
+  const index = rows.findIndex(row => row.id === id);
+  if (index < 0) return;
+  const controller = new AbortController();
+  captionAnalysis = controller;
+  const revision = ++searchRevision;
+  results.replaceChildren();
+  searchStatus.textContent = "한국어 자막 분석 중";
+  const time = Date.parse(rows[index].received_at);
+  const context = [rows[index], ...rows.slice(Math.max(0, index - 2), index).reverse()
+    .filter(row => Math.abs(time - Date.parse(row.received_at)) <= 30000)];
+  const fallback = captionTerms(rows, id);
+  let terms = fallback;
+  try {
+    const response = await fetch("/api/caption-keywords", {
+      method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify(context.map(row => row.message.slice(0, 1200))),
+      signal: AbortSignal.any([controller.signal, AbortSignal.timeout(8000)]),
+    });
+    if (response.ok) {
+      const {keywords} = await response.json();
+      const extracted = morphologyCaptionTerms(context, keywords);
+      if (extracted.length) terms = extracted;
+    }
+  } catch {
+    // Keep the original search available even when the optional model cannot load.
+  }
+  if (controller.signal.aborted || revision !== searchRevision) return;
+  captionAnalysis = null;
   searchInput.value = terms.join(" ");
   captionQuery = {
     value: searchInput.value,
     terms,
     locations: terms.filter(isCaptionLocation),
+    fallback,
   };
   showResults();
 }
@@ -579,6 +927,7 @@ function renderMarks(marks) {
 }
 
 function clearCaptions() {
+  captionAnalysis?.abort();
   searchRevision++;
   captionQuery = null;
   rowsById.clear();
