@@ -616,7 +616,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_error(400)
             return
         try:
-            self.send_json({"keywords": caption_nlp.analyze_captions(rows)})
+            self.send_json({"keywords": caption_nlp.analyze_captions(rows, STORAGE_HOME if FROZEN else None)})
         except (ImportError, OSError, RuntimeError, ValueError) as error:
             self.log_error("Caption NLP unavailable: %s", type(error).__name__)
             self.send_error(503)
@@ -751,6 +751,8 @@ def main():
                 database.executescript(materials.GROUP_SCHEMA)
         server.broadcasts = Broadcasts()
         threading.Thread(target=server.broadcasts.run, daemon=True).start()
+        if FROZEN:
+            threading.Thread(target=caption_nlp.warm_up, args=(STORAGE_HOME,), daemon=True).start()
         url = f"http://127.0.0.1:{server.server_port}/"
         print(url, flush=True)
         if args.open:
