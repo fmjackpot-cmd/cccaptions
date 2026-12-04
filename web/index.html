@@ -19,6 +19,12 @@
     .csv-actions { display: flex; gap: 10px; align-items: center; white-space: nowrap; }
     .csv-actions a, #csv-import { color: #164e43; }
     #csv-import { padding: 0; border: 0; background: none; font: inherit; text-decoration: underline; cursor: pointer; }
+    #dashboard-meeting { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin-top: 8px; }
+    #dashboard-meeting label { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
+    #dashboard-meeting input { box-sizing: border-box; width: 11rem; max-width: 100%; }
+    #dashboard-meeting input[name=site] { width: 14rem; }
+    #dashboard-meeting output { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
+    #dashboard-meeting output:empty, #search-status:empty { display: none; }
     .workspace { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, .85fr) minmax(0, 1.55fr) minmax(11rem, .65fr); gap: 16px; align-items: start; margin-top: 12px; }
     .workspace .panel { margin-top: 0; }
     .source-picker { display: grid; grid-template-columns: minmax(0, 1fr) 5.25rem; gap: 4px 8px; align-items: center; min-width: 0; }
@@ -46,25 +52,24 @@
     .open-page { color: #164e43; margin: 4px 0; padding: 0; border: 0; background: none; font: inherit; text-align: left; text-decoration: underline; cursor: pointer; }
     #viewer-status { color: #4c6267; overflow-wrap: anywhere; }
     #viewer-status:empty { display: none; }
-    #viewer-tabs:not([hidden]) { display: flex; gap: 5px; overflow-x: auto; margin: 0 0 8px; }
+    .viewer-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 8px; margin-bottom: 8px; }
+    .viewer-heading h2 { margin: 0; }
+    #viewer-tabs:not([hidden]) { display: flex; min-width: 0; gap: 5px; overflow-x: auto; margin-bottom: 8px; }
     #viewer-tabs button { padding: 4px 8px; border: 1px solid #d5e1dd; border-radius: 6px; background: white; color: #164e43; font: inherit; font-size: .85rem; white-space: nowrap; cursor: pointer; }
     #viewer-tabs button[aria-pressed=true] { background: #e5eeeb; border-color: #22685b; font-weight: bold; }
-    #meeting-viewer-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-bottom: 8px; }
-    #meeting-viewer-actions > button { padding: 6px 10px; border: 1px solid #22685b; border-radius: 6px; background: #22685b; color: white; cursor: pointer; }
-    #meeting-send-status { color: #4c6267; font-size: .85rem; }
-    #meeting-reference-options { flex-basis: 100%; }
-    #meeting-reference-options input { width: 5rem; }
-    #meeting-reference-document { max-width: 100%; }
+    .viewer-heading > button { flex-shrink: 0; white-space: nowrap; padding: 6px 10px; border: 1px solid #22685b; border-radius: 6px; background: #22685b; color: white; cursor: pointer; }
+    #meeting-send-status:empty { display: none; }
+    #meeting-send-status { color: #4c6267; overflow-wrap: anywhere; font-size: .85rem; }
     #numbered-toc { background: #f7faf8; }
-    #numbered-toc input { box-sizing: border-box; margin-bottom: 8px; }
     #toc-number-buttons { min-height: 0; max-height: 64vh; overflow: auto; overscroll-behavior: contain; }
-    #numbered-toc #toc-number-buttons { flex: 1; flex-shrink: 1; }
-    .toc-number-group + .toc-number-group { border-top: 1px solid #d5e1dd; margin-top: 10px; padding-top: 8px; }
+    #numbered-toc #toc-number-buttons { flex: 1 1 auto; }
+    .toc-number-group + .toc-number-group { border-top: 1px solid #d5e1dd; margin-top: 6px; padding-top: 6px; }
     .toc-number-group h3 { margin: 0 0 6px; font-size: .85rem; }
-    .toc-number-grid { display: grid; grid-template-columns: repeat(auto-fill, 34px); gap: 4px; }
+    .toc-number-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(30px, 1fr)); gap: 4px; }
     .toc-number-grid button { height: 32px; padding: 0; border: 1px solid #c3d4ce; border-radius: 5px; background: white; color: #164e43; font-weight: bold; cursor: pointer; }
     .toc-number-grid button:hover, .toc-number-grid button:focus-visible { background: #e5eeeb; border-color: #22685b; }
     .toc-number-grid button[aria-pressed=true] { background: #22685b; border-color: #22685b; color: white; }
+    #toc-number-status:empty { display: none; }
     #toc-number-status { margin: 4px 0; font-size: .85rem; overflow-wrap: anywhere; }
     .viewer-question-picker { min-width: 0; max-width: 100%; font-size: .85rem; color: #164e43; cursor: pointer; }
     #viewer-page { max-height: 72vh; overflow: auto; background: #edf1ef; }
@@ -131,18 +136,14 @@
       </div>
       <p id="book-status" role="status"></p>
     </header>
-    <details>
-      <summary>대시보드 회의</summary>
-      <form id="dashboard-meeting">
-        <label>회의 서버 주소 <input type="url" name="site" placeholder="http://127.0.0.1:8888" required></label>
-        <label>회의 코드 <input name="room" required></label>
-        <label>관리자 인증키 <input type="password" name="key" required></label>
-        <button value="create">회의 개설</button>
-        <button value="join">기존 회의 연결</button>
-        <label>추가 원자료 <input id="meeting-reference-files" type="file" accept="application/pdf,.pdf" multiple></label>
-        <output aria-live="polite"></output>
-      </form>
-    </details>
+    <form id="dashboard-meeting" aria-label="대시보드 회의">
+      <label>회의 서버 주소 <input type="url" name="site" placeholder="http://127.0.0.1:8888" required></label>
+      <label>회의 코드 <input name="room" required></label>
+      <label>관리자 인증키 <input type="password" name="key" required></label>
+      <button value="create" type="submit">회의 개설</button>
+      <button value="join" type="submit">기존 회의 연결</button>
+      <output aria-live="polite"></output>
+    </form>
     <div class="workspace">
     <section class="panel" aria-label="생방송 자막">
       <div class="toolbar">
@@ -168,30 +169,21 @@
         <input id="search-input" aria-label="자료 검색어 또는 쪽번호" placeholder="검색어 또는 쪽번호">
         <button type="submit">검색</button>
       </form>
-      <p id="search-status" role="status">자막을 누르면 선택한 PDF에서 관련 원문을 찾습니다.</p>
+      <p id="search-status" role="status"></p>
       <div id="results" tabindex="0" role="region" aria-label="검색 결과 목록"></div>
     </aside>
     <aside class="results viewer" aria-label="PDF 원문 뷰어">
-      <h2>PDF 원문</h2>
-      <div id="viewer-tabs" role="group" aria-label="관련 원문" hidden></div>
-      <div id="meeting-viewer-actions">
+      <div class="viewer-heading">
+        <h2>PDF 원문</h2>
         <button form="dashboard-meeting" value="send" type="submit">현재 답변 쪽 전송</button>
-        <output id="meeting-send-status" aria-live="polite"></output>
-        <details id="meeting-reference-options" hidden>
-          <summary>전송할 원자료</summary>
-          <div id="meeting-reference-links"></div>
-          <label>자료 <select id="meeting-reference-document"></select></label>
-          <label>PDF 시작 쪽 <input id="meeting-reference-start" type="number" min="1" step="1"></label>
-          <label>끝 쪽 <input id="meeting-reference-end" type="number" min="1" step="1"></label>
-          <button id="meeting-reference-add" type="button">연결 추가</button>
-        </details>
       </div>
-      <p id="viewer-status" role="status">검색 결과에서 열 쪽을 선택하세요.</p>
+      <div id="viewer-tabs" role="group" aria-label="관련 원문" hidden></div>
+      <output id="meeting-send-status" aria-live="polite"></output>
+      <p id="viewer-status" role="status"></p>
       <div id="viewer-page"></div>
     </aside>
     <aside id="numbered-toc" class="results" aria-labelledby="numbered-toc-heading">
       <h2 id="numbered-toc-heading">예상질의 목차</h2>
-      <input id="toc-number-filter" type="search" inputmode="numeric" aria-label="문항 번호 검색" placeholder="문항 번호">
       <p id="toc-number-status" role="status"></p>
       <div id="toc-number-buttons"></div>
     </aside>

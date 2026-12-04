@@ -1,6 +1,6 @@
 "use strict";
 
-import {captionSearchPasses, captionTerms, containingPageRange, findQuestions, indexQuestions, isCaptionLocation, locatePrintedPage, morphologyCaptionTerms, pageReference, readCaptionCsv, relatedBudgetPages, searchWords} from "./question-search.mjs";
+import {budgetReferenceIndex, captionMatchRank, captionProjectName, captionProjectPasses, captionSearchPasses, captionTerms, containingPageRange, findQuestions, indexQuestions, isCaptionLocation, locatePrintedPage, morphologyCaptionTerms, pageReference, readCaptionCsv, relatedBudgetPages, searchWords} from "./question-search.mjs";
 
 const statusLabel = document.querySelector("#status");
 const feed = document.querySelector("#feed");
@@ -29,7 +29,6 @@ const results = document.querySelector("#results");
 const viewerStatus = document.querySelector("#viewer-status");
 const viewerPage = document.querySelector("#viewer-page");
 const viewerTabs = document.querySelector("#viewer-tabs");
-const tocNumberFilter = document.querySelector("#toc-number-filter");
 const tocNumberButtons = document.querySelector("#toc-number-buttons");
 const tocNumberStatus = document.querySelector("#toc-number-status");
 const rowsById = new Map();
@@ -108,11 +107,9 @@ function renderNumberedToc() {
     number: question.number, category: question.category, title: question.title,
     start: question.page, end: question.page + question.pages.length - 1,
   }));
-  const filter = tocNumberFilter.value.trim().normalize("NFKC");
-  const matching = entries.filter(entry => entry.number && entry.start && entry.end &&
-    String(entry.number).normalize("NFKC").startsWith(filter));
+  const availableEntries = entries.filter(entry => entry.number && entry.start && entry.end);
   const grids = new Map();
-  for (const entry of matching) {
+  for (const entry of availableEntries) {
     if (!grids.has(entry.category)) {
       const group = document.createElement("section");
       group.className = "toc-number-group";
@@ -140,14 +137,11 @@ function renderNumberedToc() {
         selected.setAttribute("aria-pressed", "false");
       }
       button.setAttribute("aria-pressed", "true");
-      tocNumberStatus.textContent = description;
     });
     grids.get(entry.category).append(button);
   }
-  tocNumberStatus.textContent = matching.length ? "" : "열 수 있는 문항 번호가 없습니다.";
+  tocNumberStatus.textContent = availableEntries.length ? "" : "열 수 있는 문항 번호가 없습니다.";
 }
-
-tocNumberFilter.addEventListener("input", renderNumberedToc);
 
 function renderSourcePickers() {
   const availableBooks = [...materialBooks.values()];
@@ -166,7 +160,6 @@ function renderSourcePickers() {
 function selectSource(picker, value) {
   picker.selected = value;
   selectedMeetingPage = null;
-  updateMeetingReferenceOptions();
   try { localStorage.setItem("council-source-" + picker.key, value); } catch {}
   viewerRevision++;
   viewerObserver?.disconnect();
@@ -177,7 +170,7 @@ function selectSource(picker, value) {
   viewerPage.replaceChildren();
   viewerTabs.replaceChildren();
   viewerTabs.hidden = true;
-  viewerStatus.textContent = "검색 결과에서 열 쪽을 선택하세요.";
+  viewerStatus.textContent = "";
   refreshSearch();
 }
 
@@ -221,7 +214,6 @@ async function loadPdf(file, url, bytes) {
 
 async function showPdfRange(book, start, end, focus = start, title = "") {
   selectedMeetingPage = {book, page: focus, answerPage: start, answerTitle: Array.from(title).slice(0, 180).join("")};
-  updateMeetingReferenceOptions();
   const revision = ++viewerRevision;
   viewerObserver?.disconnect();
   for (const render of viewerRenders) render.cancel();
@@ -278,14 +270,28 @@ async function showPdfRange(book, start, end, focus = start, title = "") {
 
 let selectedMeetingPage;
 const meetingForm = document.querySelector("#dashboard-meeting");
+const meetingFormStorageKey = "council-captions.dashboard-meeting";
+const meetingFormFields = ["site", "room", "key"];
+try {
+  const saved = JSON.parse(sessionStorage.getItem(meetingFormStorageKey) ?? "{}");
+  for (const name of meetingFormFields) {
+    if (typeof saved?.[name] === "string") meetingForm.elements.namedItem(name).value = saved[name];
+  }
+} catch {
+  // Keep the form usable when browser storage is unavailable.
+}
+
+function saveMeetingForm() {
+  const fields = Object.fromEntries(meetingFormFields.map(name => [name, meetingForm.elements.namedItem(name).value]));
+  try {
+    sessionStorage.setItem(meetingFormStorageKey, JSON.stringify(fields));
+  } catch {
+    // The current inputs remain usable without browser storage.
+  }
+}
+meetingForm.addEventListener("input", saveMeetingForm);
 const meetingStatus = meetingForm.querySelector("output");
 const meetingSendStatus = document.querySelector("#meeting-send-status");
-const referenceFiles = document.querySelector("#meeting-reference-files");
-const referenceOptions = document.querySelector("#meeting-reference-options");
-const referenceLinks = document.querySelector("#meeting-reference-links");
-const referenceDocument = document.querySelector("#meeting-reference-document");
-const referenceStart = document.querySelector("#meeting-reference-start");
-const referenceEnd = document.querySelector("#meeting-reference-end");
 const controllerId = crypto.randomUUID();
 let connectedMeeting;
 const pdfIds = new WeakMap();
@@ -369,9 +375,14 @@ async function registerMeetingReferences(connection, answerId, booksToUpload) {
     if (id === answerId || uploaded.has(id)) continue;
     if (uploaded.size >= 8) throw new Error("원자료는 회의당 최대 8권까지 등록할 수 있습니다.");
     const document = await stageMeetingPdf(connection, book, id);
-    uploaded.set(id, document);
+    uploaded.set(id, {...document, index: book.kind === "budget" ? budgetReferenceIndex(book) : []});
   }
-  return [...uploaded.values()].map(document => document.fileId);
+  const documents = [...uploaded.values()];
+  return {
+    referenceFileIds: documents.map(document => document.fileId),
+    referenceIndexes: Object.fromEntries(documents.filter(document => document.index.length)
+      .map(document => [document.fileId, document.index])),
+  };
 }
 
 function referenceDraft(connection, selection) {
@@ -402,64 +413,9 @@ function referenceDraft(connection, selection) {
   return draft;
 }
 
-async function updateMeetingReferenceOptions() {
-  const selection = selectedMeetingPage;
-  const connection = connectedMeeting;
-  referenceOptions.hidden = true;
-  if (!connection?.references.length || selection?.book.kind !== "questions") return;
-  try {
-    if (await bookMeetingId(selection.book) !== connection.documentId) return;
-    const links = await referenceDraft(connection, selection);
-    if (selectedMeetingPage !== selection || connectedMeeting !== connection) return;
-    referenceOptions.querySelector("summary").textContent = `전송할 원자료 ${links.length}건`;
-    referenceDocument.replaceChildren(...connection.references.map(document => new Option(document.name, document.fileId)));
-    referenceLinks.replaceChildren();
-    for (const [index, link] of links.entries()) {
-      const row = document.createElement("p");
-      const name = connection.references.find(document => document.fileId === link.fileId)?.name;
-      row.textContent = `${name} · PDF ${link.start}~${link.end}쪽 `;
-      const remove = document.createElement("button");
-      remove.type = "button";
-      remove.textContent = "제외";
-      remove.onclick = () => {
-        links.splice(index, 1);
-        updateMeetingReferenceOptions();
-      };
-      row.append(remove);
-      referenceLinks.append(row);
-    }
-    referenceOptions.hidden = false;
-  } catch (error) {
-    if (selectedMeetingPage === selection && connectedMeeting === connection) meetingSendStatus.textContent = error.message;
-  }
-}
-
-document.querySelector("#meeting-reference-add").addEventListener("click", async () => {
-  const connection = connectedMeeting, selection = selectedMeetingPage;
-  if (!connection || selection?.book.kind !== "questions") return;
-  const fileId = referenceDocument.value, start = Number(referenceStart.value), end = Number(referenceEnd.value || start);
-  try {
-    if (!connection.references.some(document => document.fileId === fileId) ||
-        !Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 1 || end < start) {
-      throw new Error("원자료와 올바른 PDF 쪽 범위를 입력하세요.");
-    }
-    const links = await referenceDraft(connection, selection);
-    if (selectedMeetingPage !== selection || connectedMeeting !== connection) return;
-    if (links.some(link => link.fileId === fileId && link.start === start && link.end === end)) return;
-    if (links.length >= 8) throw new Error("한 답변에는 원자료 범위를 최대 8개까지 연결할 수 있습니다.");
-    links.push({fileId, start, end});
-    referenceStart.value = referenceEnd.value = "";
-    meetingSendStatus.textContent = "";
-    updateMeetingReferenceOptions();
-  } catch (error) {
-    meetingSendStatus.textContent = error.message;
-  }
-});
-
-meetingForm.addEventListener("invalid", () => { meetingForm.closest("details").open = true; }, true);
-
 meetingForm.addEventListener("submit", async event => {
   event.preventDefault();
+  saveMeetingForm();
   if (meetingForm.dataset.busy) return;
   meetingForm.dataset.busy = "true";
   const action = event.submitter?.value;
@@ -468,6 +424,7 @@ meetingForm.addEventListener("submit", async event => {
   const connection = {site, room: room.trim(), key: key.trim()};
   try {
     if (action === "send") {
+      status.textContent = "";
       if (!connectedMeeting || Object.keys(connection).some(key => connection[key] !== connectedMeeting[key])) {
         throw new Error("먼저 회의를 개설하거나 연결하세요.");
       }
@@ -480,19 +437,15 @@ meetingForm.addEventListener("submit", async event => {
         answerPage: selection.answerPage, answerTitle: selection.answerTitle, references});
       if (state?.pdfPage !== selection.page) throw new Error("회의 서버에 쪽 전송을 지원하는 버전을 배포해야 합니다.");
       if (state.referenceLinks) connectedMeeting.links = state.referenceLinks;
-      status.textContent = `답변서 PDF ${selection.page}쪽 전송 완료` +
-        (references?.length ? ` · 원자료 ${references.length}건` : "");
       return;
     }
     connectedMeeting = null;
-    updateMeetingReferenceOptions();
     let state;
     if (action === "create") {
       const selected = selectedBooks();
       const book = selected.find(item => item.kind === "questions");
       if (!book) throw new Error("먼저 예상질의답변서를 선택하세요.");
-      const extra = Array.from(referenceFiles.files, file => ({file}));
-      const referenceBooks = [...selected.filter(item => item.kind !== "questions"), ...extra];
+      const referenceBooks = selected.filter(item => item.kind !== "questions");
       const authentication = await writeMeeting(connection, {action: "authenticate", create: true});
       if (referenceBooks.length && authentication.supportsReferences !== true) {
         throw new Error("회의 서버에 원자료 등록을 지원하는 버전이 필요합니다.");
@@ -502,10 +455,11 @@ meetingForm.addEventListener("submit", async event => {
         pendingMeetingUploads = {connection, documents: new Map(), startedAt: Date.now()};
       }
       const document = await stageMeetingPdf(connection, book, await bookMeetingId(book));
-      const referenceFileIds = await registerMeetingReferences(connection, document.id,
+      const {referenceFileIds, referenceIndexes} = await registerMeetingReferences(connection, document.id,
         referenceBooks);
       ({state} = await writeMeeting(connection, {action: "create-document", mode: "toc",
-        documentId: document.id, fileId: document.fileId, ...(referenceFileIds.length && {referenceFileIds})}));
+        documentId: document.id, fileId: document.fileId, ...(referenceFileIds.length && {referenceFileIds}),
+        ...(authentication.supportsReferenceIndexes && Object.keys(referenceIndexes).length && {referenceIndexes})}));
       if (referenceFileIds.length && state?.referenceDocuments?.length !== referenceFileIds.length) {
         throw new Error("회의 서버에 원자료 등록을 지원하는 버전이 필요합니다.");
       }
@@ -517,7 +471,6 @@ meetingForm.addEventListener("submit", async event => {
     if (!state?.documentId) throw new Error("회의에 등록된 답변서를 확인하지 못했습니다.");
     connectedMeeting = {...connection, documentId: state.documentId,
       references: state.referenceDocuments ?? [], links: state.referenceLinks ?? {}, drafts: new Map()};
-    updateMeetingReferenceOptions();
     meetingStatus.textContent = connection.room + " 회의 연결 완료";
   } catch (error) {
     status.textContent = error.message;
@@ -642,7 +595,11 @@ liveButton.addEventListener("click", () => {
   statusLabel.textContent = statusText.searching;
 });
 
-function appendResult(label, text, open) {
+function searchResultLabel(book, number, title) {
+  return [`[${bookKinds[book.kind]}]`, number && `${number}.`, title].filter(Boolean).join(" ");
+}
+
+function appendResult(container, label, text, open) {
   const item = document.createElement("article");
   item.className = "result";
   const link = document.createElement("button");
@@ -655,7 +612,7 @@ function appendResult(label, text, open) {
   const preview = document.createElement("p");
   preview.textContent = text;
   item.append(link, preview);
-  results.append(item);
+  container.append(item);
 }
 
 async function showResults() {
@@ -674,15 +631,28 @@ async function showResults() {
   const selected = selectedBooks();
   const active = new Map(selected.filter(book => book.id).map(book => [book.id, book]));
   const browserBooks = selected.filter(book => !book.id);
-  let indexed = [];
-  let matches = [];
+  const candidates = new Map();
+  const project = caption ? captionQuery.project : undefined;
+  const collect = (key, item, title, hits, pass) => {
+    const rank = caption ? captionMatchRank(title, hits, pass, project) : 0;
+    if (project && !rank) return;
+    if (!candidates.has(key) || rank > candidates.get(key).rank) candidates.set(key, {...item, rank});
+  };
   let failed = materialError;
   const passes = caption ? captionSearchPasses(terms, locations) : [{terms, locations}];
   if (caption && captionQuery.fallback?.length && captionQuery.fallback.join(" ") !== terms.join(" ")) {
     const fallback = [...new Set([...locations, ...captionQuery.fallback])];
     passes.push(...captionSearchPasses(fallback, fallback.filter(isCaptionLocation)));
   }
+  if (project) passes.push(...captionProjectPasses(project));
+  else if (caption && !locations.length && terms.length > 1) {
+    passes.push(...terms.map(term => ({terms: [term], locations: []})));
+  }
+  const tried = new Set();
   for (const pass of passes) {
+    const signature = JSON.stringify(pass);
+    if (tried.has(signature)) continue;
+    tried.add(signature);
     if (active.size && !failed) {
       const query = new URLSearchParams();
       for (const id of active.keys()) query.append("document", id);
@@ -692,47 +662,56 @@ async function showResults() {
       try {
         const response = await fetch("/api/materials/search?" + query);
         if (!response.ok) throw new Error("검색 오류");
-        indexed = (await response.json()).results.filter(match => active.has(match.documentId));
+        const indexed = (await response.json()).results;
+        if (revision !== searchRevision) return;
+        for (const match of indexed) {
+          const book = active.get(match.documentId);
+          if (!book) continue;
+          const key = JSON.stringify([book.id, match.startPage || match.page, match.number, match.title]);
+          collect(key, {book, match}, match.title, match.hits, pass);
+        }
       } catch {
         failed = true;
       }
     }
     if (revision !== searchRevision) return;
-    matches = Object.keys(bookKinds).flatMap(kind => browserBooks
-      .filter(book => book.kind === kind)
-      .flatMap(book => findQuestions(book.index, pass.terms, {caption, locations: pass.locations})
-        .map(match => ({...match, book}))));
-    if (indexed.length || matches.length) break;
+    for (const book of browserBooks) {
+      for (const match of findQuestions(book.index, pass.terms, {caption, locations: pass.locations})) {
+        const {question, best} = match;
+        collect(question, {book, question, best}, question.title, best?.hits ?? [], pass);
+      }
+    }
+    if (!caption || [...candidates.values()].some(item => item.rank === 100)) break;
   }
   if (!browserBooks.length && !active.size) {
     searchStatus.textContent = failed ? "로컬 색인을 읽지 못했습니다." : "검색에 사용할 PDF를 선택하세요.";
     return;
   }
-  const count = matches.length + indexed.length;
+  const ranked = [...candidates.values()].sort((a, b) => b.rank - a.rank);
+  const count = ranked.length;
   searchStatus.textContent = (count ? count + "개 후보" : "일치하는 자료가 없습니다. 검색어를 수정해 보세요.") +
     (failed ? " · 로컬 색인 조회 실패" : "");
-  for (const {question, best, book} of matches) {
-    const label = [bookKinds[book.kind], question.category, question.number, question.title].filter(Boolean).join(" · ");
-    const endPage = question.page + Math.max(0, question.pages.length - 1);
-    const body = question.pages[best?.i ?? 0] || "";
-    const offset = body.toLowerCase().indexOf(best?.hits[0] ?? "");
-    const start = Math.max(0, offset - 45);
-    const preview = (start ? "…" : "") + body.slice(start, start + 100) +
-      (body.length > start + 100 ? "…" : "");
-    appendResult(label, preview, () => openViewer(book, question.page, endPage, question.page, question.title));
-  }
-  for (const match of indexed) {
-    const book = active.get(match.documentId);
-    const pageLabel = [match.printedPage && "인쇄 " + match.printedPage + "쪽", "PDF " + match.page + "쪽"]
-      .filter(Boolean).join(" / ");
-    const label = [match.groupName, bookKinds[book.kind], ...new Set([...match.ancestors, match.category].filter(Boolean)),
-      match.number + ". " + match.title, pageLabel].filter(Boolean).join(" · ");
+  const questionResults = document.createDocumentFragment();
+  for (const {question, best, book, match} of ranked) {
+    if (question) {
+      const label = searchResultLabel(book, question.number, question.title);
+      const endPage = question.page + Math.max(0, question.pages.length - 1);
+      const body = question.pages[best?.i ?? 0] || "";
+      const offset = body.toLowerCase().indexOf(best?.hits[0] ?? "");
+      const start = Math.max(0, offset - 45);
+      const preview = (start ? "…" : "") + body.slice(start, start + 100) +
+        (body.length > start + 100 ? "…" : "");
+      appendResult(book.kind === "questions" ? questionResults : results, label, preview, () => openViewer(book, question.page, endPage, question.page, question.title));
+      continue;
+    }
+    const label = searchResultLabel(book, match.number, match.title);
     const {start, end} = match.startPage && match.endPage
       ? {start: match.startPage, end: match.endPage}
       : containingPageRange(book, match.page);
-    appendResult(label, match.hits.join(", ") + " · " + match.preview,
+    appendResult(book.kind === "questions" ? questionResults : results, label, match.hits.join(", ") + " · " + match.preview,
       () => openViewer(book, start, end, match.page, match.title));
   }
+  results.prepend(questionResults);
 }
 
 searchForm.addEventListener("submit", event => {
@@ -813,7 +792,8 @@ function openPageReference(text, options) {
 function showPageReference(reference) {
   const {printed, kind, physical} = reference;
   const sources = selectedBooks()
-    .filter(book => !kind || book.kind === kind);
+    .filter(book => !kind || book.kind === kind)
+    .sort((a, b) => Number(b.kind === "questions") - Number(a.kind === "questions"));
   const matches = sources.flatMap(book => (physical ? [printed] : locatePrintedPage(book, printed))
     .filter(page => !book.pageCount || page <= book.pageCount).map(page => ({
     book, page, ...containingPageRange(book, page),
@@ -862,7 +842,18 @@ async function searchCaption(id) {
   const revision = ++searchRevision;
   results.replaceChildren();
   searchStatus.textContent = "한국어 자막 분석 중";
-  const time = Date.parse(rows[index].received_at);
+  const clickedRow = rows[index];
+  const time = Date.parse(clickedRow.received_at);
+  const next = rows[index + 1];
+  const project = captionProjectName(clicked) || (/(?:^|\s)소관\s*$/u.test(clicked) && next &&
+    Math.abs(Date.parse(next.received_at) - time) <= 30000
+    ? captionProjectName(clicked + " " + next.message) : "");
+  if (project) {
+    captionAnalysis = null;
+    searchInput.value = project;
+    captionQuery = {value: project, project, terms: [project.replace(/[^\p{L}\p{N}]/gu, "").toLowerCase()], locations: []};
+    return showResults();
+  }
   const context = [rows[index], ...rows.slice(Math.max(0, index - 2), index).reverse()
     .filter(row => Math.abs(time - Date.parse(row.received_at)) <= 30000)];
   const fallback = captionTerms(rows, id);
@@ -937,7 +928,7 @@ function clearCaptions() {
   selectedId = null;
   searchInput.value = "";
   results.replaceChildren();
-  searchStatus.textContent = "자막을 누르면 관련 자료의 원문 쪽을 찾습니다.";
+  searchStatus.textContent = "";
 }
 
 function renderCaption(subtitle) {

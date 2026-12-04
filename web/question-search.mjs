@@ -139,6 +139,30 @@ export function captionSearchPasses(terms, locations) {
   return passes;
 }
 
+const genericCaptionTerm = /^(?:사업|지원|구축|시스템|운영|추진|예산|편성|신규사업|관련|계획|.+(?:국|과|부|팀|실))$/u;
+
+export function captionProjectPasses(project) {
+  const words = project.split(/\s+/u).map(compact).filter(Boolean);
+  const core = words.filter(word => !genericCaptionTerm.test(word));
+  const phrase = core.join("");
+  return [...new Set([phrase, ...core.filter(word => word.length >= 3)])]
+    .filter(term => term.length >= 3).map(term => ({terms: [term], locations: []}));
+}
+
+export function captionMatchRank(title, hits, pass, project) {
+  const heading = compact(title);
+  const projectName = compact(project ?? "").replace(/사업$/u, "");
+  if (projectName.length >= 4 && heading.includes(projectName)) return 100;
+  const topics = [...new Set(pass.terms.filter(term => !pass.locations.includes(term)).map(compact))]
+    .filter(term => term.length >= 2 && !genericCaptionTerm.test(term));
+  const independent = topics.filter(term => !topics.some(other => other !== term && other.includes(term)));
+  const matched = hits.map(compact);
+  const titleHits = independent.filter(term => heading.includes(term));
+  const bodyHits = independent.filter(term => !heading.includes(term) && matched.includes(term));
+  return titleHits.length * 8 + bodyHits.length * 2 +
+    Math.min(5, Math.max(0, ...titleHits.map(term => term.length)) / 2);
+}
+
 function captionWord(raw) {
   if (/^\d/u.test(raw) || captionRoles.test(raw) || captionSpeech.test(raw) || captionFiller.has(raw)) return "";
   const stem = raw.replace(captionEnding, "");
@@ -179,6 +203,13 @@ function captionItems(keywords) {
   if (!locations.length) return specific.slice(0, 3);
   const content = specific.length ? specific : topics;
   return [...locations.slice(0, content.length >= 2 ? 1 : 2), ...content].slice(0, 3);
+}
+
+export function captionProjectName(text) {
+  const scoped = text.normalize("NFKC").split(/(?:^|\s)소관\s+/u).at(-1);
+  const match = scoped.match(/^[\s「『“"]*([\p{L}\p{N}][\p{L}\p{N}·+\-]*(?:[ \t]+[\p{L}\p{N}][\p{L}\p{N}·+\-]*){0,9}?[ \t]+사업)(?=$|[\s」』”".,?!]|에서는|에서|으로|에|은|는|이|가|을|를|의|도)/u);
+  if (scoped === text.normalize("NFKC") || !match) return "";
+  return match[1].replace(/\s+/gu, " ");
 }
 
 export function captionTerms(rows, selectedId) {
@@ -309,6 +340,14 @@ function sections(book) {
   });
   cachedSections.set(book, items);
   return items;
+}
+
+export function budgetReferenceIndex(book) {
+  return sections(book).flatMap(section => {
+    const labels = section.labels.map(Number).filter(value => Number.isSafeInteger(value) && value > 0);
+    if (section.span) labels.push(section.span.start, section.span.end);
+    return labels.length ? [[Math.min(...labels), Math.max(...labels), section.start, section.end]] : [];
+  });
 }
 
 const intersects = (a, b) => a.start <= b.end && b.start <= a.end;
