@@ -1,7 +1,6 @@
 /.build/
 /asset/
 /data/
-/dist/
 /node_modules/
 __pycache__/
 *.pdf

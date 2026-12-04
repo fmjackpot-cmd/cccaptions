@@ -729,6 +729,38 @@ def migrate_legacy_storage(old_home, new_home):
                 raise
 
 
+def run_with_tray(server, url):
+    import pystray
+    from PIL import Image, ImageDraw
+
+    image = Image.new("RGBA", (64, 64))
+    drawing = ImageDraw.Draw(image)
+    drawing.rounded_rectangle((2, 2, 61, 61), radius=12, fill="#22685b")
+    drawing.rounded_rectangle((12, 17, 51, 43), radius=6, fill="white")
+    drawing.polygon(((20, 42), (20, 51), (30, 42)), fill="white")
+    for x in (22, 31, 40):
+        drawing.ellipse((x - 2, 28, x + 2, 32), fill="#22685b")
+
+    def open_view(_icon, _item):
+        threading.Thread(target=webbrowser.open, args=(url,), daemon=True).start()
+
+    def exit_app(icon, _item):
+        icon.stop()
+
+    icon = pystray.Icon("CouncilCaptions", image, "충북도의회 생방송 AI자막",
+                        pystray.Menu(
+                            pystray.MenuItem("모니터링 열기", open_view, default=True),
+                            pystray.MenuItem("서버 종료", exit_app),
+                        ))
+    serving = threading.Thread(target=server.serve_forever, daemon=True)
+    serving.start()
+    try:
+        icon.run()
+    finally:
+        server.shutdown()
+        serving.join()
+
+
 def main():
     parser = argparse.ArgumentParser(description="충북도의회 생방송 AI자막 웹페이지")
     parser.add_argument("--port", type=int, default=8766 if FROZEN else 8765)
@@ -758,7 +790,10 @@ def main():
         if args.open:
             threading.Thread(target=webbrowser.open, args=(url,), daemon=True).start()
         try:
-            server.serve_forever()
+            if FROZEN and sys.platform == "win32":
+                run_with_tray(server, url)
+            else:
+                server.serve_forever()
         except KeyboardInterrupt:
             pass
         finally:
@@ -766,4 +801,15 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    if FROZEN and sys.stdout is None:
+        STORAGE_HOME.mkdir(parents=True, exist_ok=True)
+        with (STORAGE_HOME / "council-captions.log").open("w", encoding="utf-8", buffering=1) as log:
+            sys.stdout = sys.stderr = log
+            try:
+                main()
+            except Exception:
+                import traceback
+                traceback.print_exc()
+                raise
+    else:
+        main()

@@ -17,10 +17,11 @@ def main():
     build = ROOT / ".build"
     build.mkdir(exist_ok=True)
     flags = [
-        sys.executable, "-m", "PyInstaller", "--onefile", "--console",
+        sys.executable, "-m", "PyInstaller", "--onefile", "--windowed",
         "--noconfirm", "--noupx", "--name", "CouncilCaptions",
         "--distpath", "dist", "--workpath", ".build/pyinstaller", "--specpath", ".build",
         "--exclude-module", "kiwipiepy_model", "--copy-metadata", "kiwipiepy",
+        "--hidden-import", "pystray._win32",
     ]
     assets = [Path("web"), *(PDFJS / filename for filename in (
         "build/pdf.min.mjs", "build/pdf.worker.min.mjs", "cmaps",

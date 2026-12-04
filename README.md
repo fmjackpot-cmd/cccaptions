@@ -46,8 +46,10 @@ PDF 분석에 필요한 라이브러리를 설치하려면 프로젝트 폴더�
 ## Windows 단일 EXE
 
 다른 Windows x64 PC에는 `dist/CouncilCaptions.exe` 한 파일만 복사한 뒤 실행합니다.
-기본 브라우저에서 `http://127.0.0.1:8766/`이 열립니다. 종료는 콘솔 창에서
-`Ctrl+C`를 누릅니다. 자막과 PDF 색인은 `%LOCALAPPDATA%\CouncilCaptions\data`에,
+기본 브라우저에서 `http://127.0.0.1:8766/`이 열립니다. 브라우저를 닫아도 서버는
+계속 실행됩니다. Windows 작업 표시줄의 알림 영역에서 자막 아이콘을 우클릭하면
+**모니터링 열기**와 **서버 종료**를 선택할 수 있습니다. 실행 로그는
+`%LOCALAPPDATA%\CouncilCaptions\council-captions.log`에 저장됩니다. 자막과 PDF 색인은 `%LOCALAPPDATA%\CouncilCaptions\data`에,
 PDF 원본은 `%LOCALAPPDATA%\CouncilCaptions\asset`에 저장합니다.
 AppData에 처음 저장할 때 EXE 옆에 기존 데이터가 있으면 자동으로 복사합니다.
 다른 PC로 저장 자료를 옮길 때는 앱을 종료하고 AppData의 `CouncilCaptions` 폴더를
@@ -58,7 +60,7 @@ AppData에 처음 저장할 때 EXE 옆에 기존 데이터가 있으면 자동�
 ```powershell
 npm ci --ignore-scripts --omit=optional
 python -m venv .build/venv
-& .build/venv/Scripts/python.exe -m pip install pyinstaller==6.22.3
+& .build/venv/Scripts/python.exe -m pip install pyinstaller==6.22.3 pystray==0.19.5 Pillow==12.1.1
 & .build/venv/Scripts/python.exe -m pip install -r requirements-nlp.txt
 ```
 
