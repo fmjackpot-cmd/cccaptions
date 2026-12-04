@@ -9,9 +9,9 @@ const empty = document.querySelector("#empty");
 const broadcast = document.querySelector("#broadcast");
 const sourcePickers = [
   {key: "explanation", select: document.querySelector("#explanation-source"),
-    input: document.querySelector("#explanation-pdf"), kinds: ["budget", "receipt"]},
+    input: document.querySelector("#explanation-pdf"), status: document.querySelector("#explanation-status"), kinds: ["budget", "receipt"]},
   {key: "questions", select: document.querySelector("#question-source"),
-    input: document.querySelector("#question-pdf"), kinds: ["questions"]},
+    input: document.querySelector("#question-pdf"), status: document.querySelector("#question-status"), kinds: ["questions"]},
 ];
 for (const picker of sourcePickers) {
   try { picker.selected = localStorage.getItem("council-source-" + picker.key) || ""; }
@@ -21,7 +21,6 @@ const csvInput = document.querySelector("#caption-csv");
 const csvMeeting = document.querySelector("#csv-meeting");
 const csvBroadcast = document.querySelector("#csv-broadcast");
 const liveButton = document.querySelector("#rows-mode");
-const bookStatus = document.querySelector("#book-status");
 const searchForm = document.querySelector("#search-form");
 const searchInput = document.querySelector("#search-input");
 const searchStatus = document.querySelector("#search-status");
@@ -442,6 +441,7 @@ meetingForm.addEventListener("submit", async event => {
     connectedMeeting = null;
     let state;
     if (action === "create") {
+      await Promise.all([materialsReady, browserBooksReady]);
       const selected = selectedBooks();
       const book = selected.find(item => item.kind === "questions");
       if (!book) throw new Error("먼저 예상질의답변서를 선택하세요.");
@@ -510,22 +510,30 @@ const browserBooksReady = saveOrLoadBook().then(saved => {
   }
 }).catch(() => {});
 
+Promise.all([materialsReady, browserBooksReady]).then(() => {
+  for (const picker of sourcePickers) {
+    if (!picker.loading) picker.status.textContent = materialError ? "자료 목록 조회 실패" : "";
+  }
+});
+
 for (const picker of sourcePickers) {
   picker.select.addEventListener("change", () => selectSource(picker, picker.select.value));
   picker.input.addEventListener("change", async () => {
     const file = picker.input.files[0];
     if (!file) return;
     for (const source of sourcePickers) source.input.disabled = true;
+    picker.loading = true;
+    picker.status.title = "";
+    picker.status.textContent = "PDF 읽는 중…";
     let task;
     try {
       await materialsReady;
-      bookStatus.textContent = "SQLite 색인 확인 중 · " + file.name;
       const bytes = new Uint8Array(await file.arrayBuffer());
       const digest = await crypto.subtle.digest("SHA-256", bytes);
       const id = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
       let kind = materialBooks.get(id)?.kind;
       if (!kind) {
-        bookStatus.textContent = "PDF 분석 중 · " + file.name;
+        picker.status.textContent = "PDF 분석 중…";
         const {parseMaterialBook} = await import("./question-parser.mjs");
         task = await loadPdf(file, null, bytes);
         const book = await parseMaterialBook(await task.promise, picker.key);
@@ -542,11 +550,13 @@ for (const picker of sourcePickers) {
         await loadMaterials();
       }
       if (!picker.kinds.includes(kind)) throw new Error("선택 영역과 PDF 종류가 일치하지 않습니다.");
-      bookStatus.textContent = "";
+      picker.status.textContent = "";
       selectSource(picker, id);
     } catch (error) {
-      bookStatus.textContent = "PDF 선택 실패 · " + error.message;
+      picker.status.textContent = error.message;
+      picker.status.title = error.message;
     } finally {
+      picker.loading = false;
       for (const source of sourcePickers) source.input.disabled = false;
       picker.input.value = "";
       if (task) await task.destroy().catch(console.error);

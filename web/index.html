@@ -28,7 +28,10 @@
     .workspace { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, .85fr) minmax(0, 1.55fr) minmax(11rem, .65fr); gap: 16px; align-items: start; margin-top: 12px; }
     .workspace .panel { margin-top: 0; }
     .source-picker { display: grid; grid-template-columns: minmax(0, 1fr) 5.25rem; gap: 4px 8px; align-items: center; min-width: 0; }
-    .source-picker > label { grid-column: 1 / -1; font-weight: bold; }
+    .source-picker-heading { grid-column: 1 / -1; display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+    .source-picker-heading label { font-weight: bold; flex-shrink: 0; }
+    .source-status { color: #4c6267; font-size: .8rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .source-status:empty { display: none; }
     .source-picker select, .source-picker input { width: 100%; min-width: 0; }
     .meeting-picker select, .source-picker select, .source-picker input { box-sizing: border-box; height: 34px; }
     .source-picker input { font-size: 0; }
@@ -43,8 +46,6 @@
     #csv-broadcast { max-width: 18rem; }
     .results { padding: 16px; background: white; border: 1px solid #d5e1dd; border-radius: 12px; }
     .results h2 { font-size: 1.1rem; margin: 0 0 8px; }
-    #book-status:empty { display: none; }
-    #book-status { grid-column: 1 / -1; margin-top: 3px; max-height: 4.8em; overflow: auto; white-space: pre-line; overflow-wrap: anywhere; color: #4c6267; font-size: .8rem; line-height: 1.2; }
     .results form { display: flex; gap: 6px; margin: 10px 0; }
     .results input { width: 100%; min-width: 0; padding: 5px; }
     .result { border-top: 1px solid #d5e1dd; padding: 10px 0; }
@@ -107,7 +108,6 @@
     @media (max-width: 600px) {
       main { padding: 10px 14px; }
       header { grid-template-columns: minmax(0, 1fr); }
-      #book-status { grid-row: auto; order: 1; }
       .toolbar, #feed { padding-inline: 12px; }
       .workspace { grid-template-columns: minmax(0, 1fr); }
     }
@@ -125,16 +125,15 @@
         </label>
       </div>
       <div class="source-picker">
-        <label for="explanation-source">설명자료</label>
+        <div class="source-picker-heading"><label for="explanation-source">설명자료</label><span id="explanation-status" class="source-status" role="status">PDF 읽는 중…</span></div>
         <select id="explanation-source"><option value="">파일 선택</option></select>
         <input id="explanation-pdf" type="file" accept="application/pdf,.pdf" aria-label="설명자료 파일 선택">
       </div>
       <div class="source-picker">
-        <label for="question-source">예상질의</label>
+        <div class="source-picker-heading"><label for="question-source">예상질의</label><span id="question-status" class="source-status" role="status">PDF 읽는 중…</span></div>
         <select id="question-source"><option value="">파일 선택</option></select>
         <input id="question-pdf" type="file" accept="application/pdf,.pdf" aria-label="예상질의 파일 선택">
       </div>
-      <p id="book-status" role="status"></p>
     </header>
     <form id="dashboard-meeting" aria-label="대시보드 회의">
       <label>회의 서버 주소 <input type="url" name="site" placeholder="http://127.0.0.1:8888" required></label>
