@@ -19,12 +19,11 @@
     .csv-actions { display: flex; gap: 10px; align-items: center; white-space: nowrap; }
     .csv-actions a, #csv-import { color: #164e43; }
     #csv-import { padding: 0; border: 0; background: none; font: inherit; text-decoration: underline; cursor: pointer; }
-    #dashboard-meeting { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin-top: 8px; }
-    #dashboard-meeting label { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
+    #dashboard-meeting { display: flex; align-items: center; gap: 6px 8px; margin-top: 8px; overflow-x: auto; }
+    #dashboard-meeting > * { flex: none; white-space: nowrap; }
+    #dashboard-meeting label { display: flex; align-items: center; gap: 4px 6px; }
     #dashboard-meeting input { box-sizing: border-box; width: 11rem; max-width: 100%; }
     #dashboard-meeting input[name=site] { width: 14rem; }
-    #dashboard-meeting output { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
-    #dashboard-meeting output[data-complete] { white-space: nowrap; overflow-x: auto; }
     #dashboard-meeting output:empty, #search-status:empty { display: none; }
     .workspace { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, .85fr) minmax(0, 1.55fr) minmax(11rem, .65fr); gap: 16px; align-items: start; margin-top: 12px; }
     .workspace .panel { margin-top: 0; }
