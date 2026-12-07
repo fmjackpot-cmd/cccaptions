@@ -296,13 +296,19 @@ let connectedMeeting;
 const pdfIds = new WeakMap();
 let pendingMeetingUploads;
 
-async function meetingRequest(connection, endpoint, {body, headers, params, read} = {}) {
+async function meetingRequest(connection, endpoint, {body, headers, params, read, binary} = {}) {
   const url = new URL("/.netlify/functions/" + endpoint, connection.site);
   url.search = new URLSearchParams({room: connection.room, ...params});
   const query = new URLSearchParams({target: url.href, read: read ? "1" : "0"});
   const response = await fetch("/api/dashboard-meeting?" + query, {
     method: "POST", body, headers: {Authorization: "Bearer " + connection.key, ...headers},
   });
+  if (binary && response.ok) {
+    if (!["application/pdf", "application/octet-stream"].includes(response.headers.get("Content-Type"))) {
+      throw new Error("회의 서버에서 PDF를 받지 못했습니다.");
+    }
+    return response.blob();
+  }
   const result = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(result.error || "회의 서버 요청 실패 (" + response.status + ")");
   return result;
@@ -343,7 +349,7 @@ async function uploadMeetingPdf(connection, book, pdf) {
 }
 
 async function meetingPdfId(pdf) {
-  const hash = await crypto.subtle.digest("SHA-256", await pdf.arrayBuffer());
+  const hash = await crypto.subtle.digest("SHA-256", pdf instanceof Blob ? await pdf.arrayBuffer() : pdf);
   return Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, "0")).join("");
 }
 
@@ -355,6 +361,69 @@ function bookMeetingId(book) {
   pdfIds.set(book, hash);
   hash.catch(() => pdfIds.delete(book));
   return hash;
+}
+
+async function downloadMeetingPdf(connection, document) {
+  const parts = document.parts ?? 1;
+  if (!/^[a-f0-9-]{36}$/.test(document.fileId) ||
+      !/^[a-f0-9]{64}$/.test(document.id) || typeof document.name !== "string" ||
+      !Number.isSafeInteger(parts) || parts < 1 || parts > 17 ||
+      (document.parts != null && (!Number.isSafeInteger(document.size) || document.size < 1 ||
+        document.size > 50000000 || parts !== Math.ceil(document.size / 3000000)))) {
+    throw new Error("회의 PDF 정보가 올바르지 않습니다.");
+  }
+  const chunks = [];
+  for (let part = 0; part < parts; part++) {
+    const params = {file: document.fileId, ...(document.parts != null && {part})};
+    const chunk = await meetingRequest(connection, "meeting-document", {params, read: true, binary: true});
+    if (!chunk.size || chunk.size > 4500000 ||
+        (document.parts != null && chunk.size !== Math.min(3000000, document.size - part * 3000000))) {
+      throw new Error("회의 PDF 크기가 올바르지 않습니다.");
+    }
+    chunks.push(chunk);
+  }
+  return new File(chunks, document.name, {type: "application/pdf"});
+}
+
+async function syncMeetingMaterials(connection, state) {
+  const [explanation, questions] = sourcePickers;
+  if ([explanation, questions].some(picker => picker.input.disabled)) {
+    throw new Error("로컬 PDF 색인이 끝난 뒤 다시 연결하세요.");
+  }
+  for (const picker of sourcePickers) picker.input.disabled = true;
+  try {
+    meetingStatus.textContent = "회의 PDF와 로컬 SQLite 색인 확인 중";
+    await materialsReady;
+    await loadMaterials();
+    const sync = async (document, picker) => {
+      if (!picker.kinds.includes(materialBooks.get(document.id)?.kind)) {
+        if (!document.fileId) throw new Error("방에 다운로드할 PDF가 없고 로컬 SQLite 색인도 찾을 수 없습니다.");
+        meetingStatus.textContent = "회의 PDF 동기화 및 SQLite 색인 중 · " + document.name;
+        await indexMaterialFile(await downloadMeetingPdf(connection, document), picker, document.id);
+        await loadMaterials();
+      }
+      if (!picker.kinds.includes(materialBooks.get(document.id)?.kind)) {
+        throw new Error("동기화한 PDF 색인을 확인하지 못했습니다.");
+      }
+      return document.id;
+    };
+    const answer = state.document ?? {id: state.documentId};
+    if (answer.id !== state.documentId) throw new Error("회의 답변서 정보가 일치하지 않습니다.");
+    const answerId = await sync(answer, questions);
+    const references = [], failures = [];
+    for (const document of state.referenceDocuments ?? []) {
+      try {
+        references.push(await sync(document, explanation));
+      } catch (error) {
+        failures.push((document.name || "원자료") + " (" + error.message + ")");
+      }
+    }
+    selectSource(questions, answerId);
+    selectSource(explanation, references.includes(explanation.selected) ? explanation.selected : references[0] ?? "");
+    return failures;
+  } finally {
+    for (const picker of sourcePickers) picker.input.disabled = false;
+  }
 }
 
 async function stageMeetingPdf(connection, book, id) {
@@ -469,9 +538,12 @@ meetingForm.addEventListener("submit", async event => {
       ({state} = await meetingRequest(connection, "meeting", {read: true}));
     }
     if (!state?.documentId) throw new Error("회의에 등록된 답변서를 확인하지 못했습니다.");
+    const failures = action === "create" ? [] : await syncMeetingMaterials(connection, state);
     connectedMeeting = {...connection, documentId: state.documentId,
       references: state.referenceDocuments ?? [], links: state.referenceLinks ?? {}, drafts: new Map()};
-    meetingStatus.textContent = connection.room + " 회의 연결 완료";
+    meetingStatus.textContent = connection.room + " 회의 연결 완료" +
+      (failures.length ? " · 원자료 동기화 실패: " + failures.join(", ") :
+        action === "create" ? "" : " · 방 자료 및 SQLite 색인 확인 완료");
   } catch (error) {
     status.textContent = error.message;
   } finally {
@@ -516,6 +588,35 @@ Promise.all([materialsReady, browserBooksReady]).then(() => {
   }
 });
 
+async function indexMaterialFile(file, picker, expectedId) {
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  const id = await meetingPdfId(bytes);
+  if (expectedId && expectedId !== id) throw new Error("회의에 등록된 PDF와 다운로드한 파일이 다릅니다.");
+  let kind = materialBooks.get(id)?.kind;
+  if (!kind) {
+    if (picker.loading) picker.status.textContent = "PDF 분석 중…";
+    const {parseMaterialBook} = await import("./question-parser.mjs");
+    const task = await loadPdf(file, null, bytes);
+    try {
+      const book = await parseMaterialBook(await task.promise, picker.key);
+      if (!picker.kinds.includes(book.kind)) throw new Error("선택 영역과 PDF 종류가 일치하지 않습니다.");
+      const header = JSON.stringify({filename: file.name, id, book}) + "\n";
+      const response = await fetch("/api/materials/index", {
+        method: "POST",
+        body: new Blob([header, file], {type: "application/octet-stream"}),
+      });
+      if (!response.ok) throw new Error("SQLite 색인 저장 실패");
+      const result = await response.json();
+      if (result.error) throw new Error(result.error);
+      kind = result.kind;
+    } finally {
+      await task.destroy().catch(console.error);
+    }
+  }
+  if (!picker.kinds.includes(kind)) throw new Error("선택 영역과 PDF 종류가 일치하지 않습니다.");
+  return id;
+}
+
 for (const picker of sourcePickers) {
   picker.select.addEventListener("change", () => selectSource(picker, picker.select.value));
   picker.input.addEventListener("change", async () => {
@@ -525,31 +626,10 @@ for (const picker of sourcePickers) {
     picker.loading = true;
     picker.status.title = "";
     picker.status.textContent = "PDF 읽는 중…";
-    let task;
     try {
       await materialsReady;
-      const bytes = new Uint8Array(await file.arrayBuffer());
-      const digest = await crypto.subtle.digest("SHA-256", bytes);
-      const id = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
-      let kind = materialBooks.get(id)?.kind;
-      if (!kind) {
-        picker.status.textContent = "PDF 분석 중…";
-        const {parseMaterialBook} = await import("./question-parser.mjs");
-        task = await loadPdf(file, null, bytes);
-        const book = await parseMaterialBook(await task.promise, picker.key);
-        if (!picker.kinds.includes(book.kind)) throw new Error("선택 영역과 PDF 종류가 일치하지 않습니다.");
-        const header = JSON.stringify({filename: file.name, id, book}) + "\n";
-        const response = await fetch("/api/materials/index", {
-          method: "POST",
-          body: new Blob([header, file], {type: "application/octet-stream"}),
-        });
-        if (!response.ok) throw new Error("SQLite 색인 저장 실패");
-        const result = await response.json();
-        if (result.error) throw new Error(result.error);
-        kind = result.kind;
-        await loadMaterials();
-      }
-      if (!picker.kinds.includes(kind)) throw new Error("선택 영역과 PDF 종류가 일치하지 않습니다.");
+      const id = await indexMaterialFile(file, picker);
+      if (!materialBooks.has(id)) await loadMaterials();
       picker.status.textContent = "";
       selectSource(picker, id);
     } catch (error) {
@@ -559,7 +639,6 @@ for (const picker of sourcePickers) {
       picker.loading = false;
       for (const source of sourcePickers) source.input.disabled = false;
       picker.input.value = "";
-      if (task) await task.destroy().catch(console.error);
     }
   });
 }

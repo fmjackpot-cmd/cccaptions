@@ -547,9 +547,17 @@ class Handler(BaseHTTPRequestHandler):
             self.send_error(502, "Meeting server unavailable")
             return
         with response:
-            body = response.read(1024 * 1024)
+            content_type = response.headers.get_content_type()
+            pdf = (method == "GET" and target.path.endswith("/meeting-document")
+                   and response.code == 200 and content_type in ("application/pdf", "application/octet-stream"))
+            limit = 4500000 if pdf else 1024 * 1024
+            body = response.read(limit + 1)
+            if len(body) > limit:
+                self.send_error(502, "Meeting response too large")
+                return
             self.send_response(response.code)
-            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Type", content_type if pdf else "application/json")
+            self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("Cache-Control", "no-store")
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
