@@ -66,3 +66,9 @@ python -m venv .build/venv
 
 이후 배포판을 만들 때는 `& .build/venv/Scripts/python.exe build-exe.py`만 실행합니다.
 현재 소스와 PDF 뷰어를 묶어 EXE를 생성합니다.
+
+Windows에서 `CouncilCaptions.exe`의 **속성 → 자세히**를 열면 파일 버전과 제품 버전을
+확인할 수 있습니다. 새 실행 파일을 배포할 때는 `build-exe.py`의 `EXE_VERSION`을
+올린 뒤 빌드하고, 버전 변경과 `dist/CouncilCaptions.exe`를 같은 커밋에 포함합니다.
+기존 배포 파일과 구분할 수 있도록 버그 수정은 세 번째 숫자, 호환되는 기능 추가는
+두 번째 숫자, 호환성이 깨지는 변경은 첫 번째 숫자를 올립니다.

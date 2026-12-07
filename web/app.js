@@ -508,6 +508,7 @@ meetingForm.addEventListener("submit", async event => {
       return;
     }
     connectedMeeting = null;
+    delete meetingStatus.dataset.complete;
     let state;
     if (action === "create") {
       await Promise.all([materialsReady, browserBooksReady]);
@@ -541,9 +542,12 @@ meetingForm.addEventListener("submit", async event => {
     const failures = action === "create" ? [] : await syncMeetingMaterials(connection, state);
     connectedMeeting = {...connection, documentId: state.documentId,
       references: state.referenceDocuments ?? [], links: state.referenceLinks ?? {}, drafts: new Map()};
-    meetingStatus.textContent = connection.room + " 회의 연결 완료" +
-      (failures.length ? " · 원자료 동기화 실패: " + failures.join(", ") :
-        action === "create" ? "" : " · 방 자료 및 SQLite 색인 확인 완료");
+    if (failures.length) {
+      meetingStatus.textContent = "연결 완료 · 원자료 동기화 실패: " + failures.join(", ");
+    } else {
+      meetingStatus.dataset.complete = "";
+      meetingStatus.textContent = "연결 및 자료 동기화 완료";
+    }
   } catch (error) {
     status.textContent = error.message;
   } finally {
