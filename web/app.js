@@ -497,8 +497,18 @@ meetingForm.addEventListener("submit", async event => {
         throw new Error("먼저 회의를 개설하거나 연결하세요.");
       }
       const selection = selectedMeetingPage;
-      if (selection?.book.kind !== "questions") throw new Error("예상질의답변서에서 보낼 쪽을 여세요.");
+      if (!selection) throw new Error("PDF에서 보낼 쪽을 여세요.");
       const documentId = await bookMeetingId(selection.book);
+      if (selection.book.kind !== "questions") {
+        const reference = connectedMeeting.references.find(item => item.id === documentId);
+        if (!reference) throw new Error("회의에 등록된 설명자료에서 보낼 쪽을 여세요.");
+        const {referencePopup} = await writeMeeting(connection, {
+          action: "show-reference", fileId: reference.fileId, page: selection.page,
+        });
+        if (referencePopup !== true) throw new Error("대시보드 서버를 설명자료 팝업 전송 지원 버전으로 업데이트하세요.");
+        status.textContent = `설명자료 PDF ${selection.page}쪽 팝업 전송 완료`;
+        return;
+      }
       if (documentId !== connectedMeeting.documentId) throw new Error("회의에 등록된 답변서와 현재 PDF가 다릅니다.");
       const references = connectedMeeting.references.length ? await referenceDraft(connectedMeeting, selection) : undefined;
       const {state} = await writeMeeting(connection, {mode: "toc", documentId, pdfPage: selection.page,
